@@ -449,6 +449,13 @@
                     "description": "Turn on joint genotyping of the DeepVariant cohort with GLnexus",
                     "help_text": "Runs GLnexus over the per-sample DeepVariant gVCFs of all germline samples to produce a single multi-sample (cohort) VCF. Requires `--tools deepvariant`; only annotators (vep, snpeff, snpsift, bcfann, merge) may be combined with it."
                 },
+                "joint_genotype_shard_target_bp": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "fa_icon": "fas fa-ruler-horizontal",
+                    "description": "Target shard size (in bp) for region-sharded DeepVariant/GLnexus joint genotyping.",
+                    "help_text": "Only used with `--joint_genotype`. When set, the genome is split into shards of roughly this size; each GLnexus task jointly genotypes the whole cohort for one shard, and the shards are concatenated into one cohort VCF. Smaller values give more, smaller tasks (better parallelism and a smaller preemption blast radius); larger values give fewer, larger tasks. When `null` (default), the existing interval behaviour is kept unchanged. The DeepVariant per-sample scatter and the GLnexus shard share this size (1:1)."
+                },
                 "joint_mutect2": {
                     "type": "boolean",
                     "fa_icon": "fas fa-angle-double-right",
