@@ -1425,7 +1425,7 @@ nextflow run nf-core/sarek -profile docker \
 
 Notes:
 
-- `--joint_genotype` requires `deepvariant` in `--tools`, and at least two germline samples (`status` `0`). It may only be combined with `deepvariant` and annotation tools (`vep`, `snpeff`, `snpsift`, `bcfann`, `merge`); combining it with another variant caller is rejected, to keep the cohort VCF as the single, unambiguous output.
+- `--joint_genotype` requires `deepvariant` in `--tools` and may only be combined with `deepvariant` and annotation tools (`vep`, `snpeff`, `snpsift`, `bcfann`, `merge`); these are validated up front and combining it with another variant caller is rejected, to keep the cohort VCF as the single, unambiguous output. Joint genotyping also needs at least two germline samples (`status` `0`); this is checked at the joint-genotyping step (not as an up-front samplesheet validation).
 - The cohort VCF is always **VEP-annotated** — `--joint_genotype` enables VEP automatically, so you do not need to add `vep` to `--tools`. As for any VEP run, a VEP cache must be available (provide one with `--vep_cache`, or let the pipeline fetch it with `--download_cache`; see [How to customise SnpEff and VEP annotation](#how-to-customise-snpeff-and-vep-annotation)).
 - GLnexus selects the `DeepVariantWGS` configuration by default, or `DeepVariantWES` when `--wes` is set.
 

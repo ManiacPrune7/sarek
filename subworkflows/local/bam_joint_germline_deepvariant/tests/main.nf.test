@@ -9,35 +9,97 @@ nextflow_workflow {
     tag "subworkflows_local"
     tag "bam_joint_germline_deepvariant"
 
-    test("deepvariant gvcfs - joint genotyping") {
+    test("deepvariant gvcfs - region-sharded joint genotyping (2 samples x 2 shards)") {
 
         when {
             workflow {
                 """
+                def gvcf1  = file(params.modules_testdata_base_path + 'genomics/homo_sapiens/illumina/gvcf/test.genome.vcf.gz', checkIfExists: true)
+                def gvcf2  = file(params.modules_testdata_base_path + 'genomics/homo_sapiens/illumina/gvcf/test2.genome.vcf.gz', checkIfExists: true)
+                def shard1 = file("\${projectDir}/subworkflows/local/bam_joint_germline_deepvariant/tests/shard1.bed", checkIfExists: true)
+                def shard2 = file("\${projectDir}/subworkflows/local/bam_joint_germline_deepvariant/tests/shard2.bed", checkIfExists: true)
+
+                // One raw per-interval gVCF per sample per shard; the interval bed travels with each record.
+                // interval_name values are intentionally ordered differently from genomic coordinates so the
+                // test verifies that the final sort makes the gather independent of shard arrival/order.
                 input[0] = Channel.of(
-                    [ [ id:'test',  sample:'test',  patient:'patientA', status:0, variantcaller:'deepvariant' ],
-                      file(params.modules_testdata_base_path + 'genomics/homo_sapiens/illumina/gvcf/test.genome.vcf.gz', checkIfExists: true) ],
-                    [ [ id:'test2', sample:'test2', patient:'patientB', status:0, variantcaller:'deepvariant' ],
-                      file(params.modules_testdata_base_path + 'genomics/homo_sapiens/illumina/gvcf/test2.genome.vcf.gz', checkIfExists: true) ]
+                    [ [ id:'test',  sample:'test',  patient:'patientA', status:0, interval_name:'late_lex',  num_intervals:2, variantcaller:'deepvariant' ], gvcf1, shard1 ],
+                    [ [ id:'test2', sample:'test2', patient:'patientB', status:0, interval_name:'late_lex',  num_intervals:2, variantcaller:'deepvariant' ], gvcf2, shard1 ],
+                    [ [ id:'test',  sample:'test',  patient:'patientA', status:0, interval_name:'early_lex', num_intervals:2, variantcaller:'deepvariant' ], gvcf1, shard2 ],
+                    [ [ id:'test2', sample:'test2', patient:'patientB', status:0, interval_name:'early_lex', num_intervals:2, variantcaller:'deepvariant' ], gvcf2, shard2 ]
                 )
-                input[1] = Channel.value([ file(params.modules_testdata_base_path + 'genomics/homo_sapiens/genome/genome.bed', checkIfExists: true) ])
                 """
             }
         }
 
         then {
+            def vcf = workflow.out.genotype_vcf[0][1]
+            def records = path(vcf).linesGzip.findAll { !it.startsWith('#') }
+            def header = path(vcf).linesGzip.find { it.startsWith('#CHROM') }
+            def positions = records.collect { it.split('\t')[1] as int }
+            // POS:GT(sample1):GT(sample2) - the cohort genotype matrix
+            def genotypes = records.collect { def c = it.split('\t'); "${c[1]}:${c[9].split(':')[0]}:${c[10].split(':')[0]}" }
+            // Same matrix produced by single-shot GLnexus on the whole cohort (sample order testN, testT)
+            def expected_genotypes = ['1982:0/1:0/1', '3140:1/1:1/1', '3266:1/1:1/1', '3413:0/1:0/1'] as Set
+
             assertAll(
                 { assert workflow.success },
-                // exactly one cohort VCF + index for the whole cohort
+                // exactly one cohort VCF + index for the whole cohort, gathered from both shards
                 { assert workflow.out.genotype_vcf.size() == 1 },
                 { assert workflow.out.genotype_index.size() == 1 },
-                // cohort VCF is multi-sample: #CHROM has 9 fixed columns + 2 sample columns
-                { def header = path(workflow.out.genotype_vcf[0][1]).linesGzip.find { it.startsWith('#CHROM') }
-                  assert header.split('\t').size() == 11 },
+                // multi-sample: #CHROM has 9 fixed columns + 2 sample columns
+                { assert header.split('\t').size() == 11 },
+                // both shards contributed: the boundary at 2300 splits the variant-dense region
+                { assert positions.any { it <= 2300 } },
+                { assert positions.any { it > 2300 } },
+                // equivalence to single-shot GLnexus on the whole cohort: the sharded gather yields the
+                // exact same genotype matrix, with no boundary records dropped, duplicated, or shifted
+                { assert genotypes.toSet() == expected_genotypes },
+                { assert positions.size() == positions.toSet().size() },
+                // final VCF is coordinate-sorted (the gather ends with bcftools sort)
+                { assert positions == positions.sort(false) },
                 // meta is restamped for downstream post-processing/annotation
                 { assert workflow.out.genotype_vcf[0][0].variantcaller == 'deepvariant' },
                 { assert workflow.out.genotype_vcf[0][0].patient == 'all_samples' },
                 { assert workflow.out.versions.size() > 0 }
+            )
+        }
+    }
+
+    test("deepvariant gvcfs - single-shot baseline (no intervals, 1 shard)") {
+
+        when {
+            workflow {
+                """
+                def gvcf1 = file(params.modules_testdata_base_path + 'genomics/homo_sapiens/illumina/gvcf/test.genome.vcf.gz', checkIfExists: true)
+                def gvcf2 = file(params.modules_testdata_base_path + 'genomics/homo_sapiens/illumina/gvcf/test2.genome.vcf.gz', checkIfExists: true)
+
+                // --no_intervals path: one shard for the whole cohort, no --bed (single-shot GLnexus).
+                // This is the baseline the sharded run above is proven equivalent to.
+                input[0] = Channel.of(
+                    [ [ id:'test',  sample:'test',  patient:'patientA', status:0, interval_name:'no_intervals', num_intervals:1, variantcaller:'deepvariant' ], gvcf1, [] ],
+                    [ [ id:'test2', sample:'test2', patient:'patientB', status:0, interval_name:'no_intervals', num_intervals:1, variantcaller:'deepvariant' ], gvcf2, [] ]
+                )
+                """
+            }
+        }
+
+        then {
+            def vcf = workflow.out.genotype_vcf[0][1]
+            def records = path(vcf).linesGzip.findAll { !it.startsWith('#') }
+            def header = path(vcf).linesGzip.find { it.startsWith('#CHROM') }
+            def positions = records.collect { it.split('\t')[1] as int }
+            def genotypes = records.collect { def c = it.split('\t'); "${c[1]}:${c[9].split(':')[0]}:${c[10].split(':')[0]}" }
+
+            assertAll(
+                { assert workflow.success },
+                { assert workflow.out.genotype_vcf.size() == 1 },
+                { assert workflow.out.genotype_index.size() == 1 },
+                { assert header.split('\t').size() == 11 },
+                // identical genotype matrix to the sharded run above -> sharding changes nothing
+                { assert genotypes.toSet() == ['1982:0/1:0/1', '3140:1/1:1/1', '3266:1/1:1/1', '3413:0/1:0/1'] as Set },
+                { assert positions == positions.sort(false) },
+                { assert workflow.out.genotype_vcf[0][0].patient == 'all_samples' }
             )
         }
     }

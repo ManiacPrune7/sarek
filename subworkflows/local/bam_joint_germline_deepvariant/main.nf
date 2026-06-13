@@ -1,45 +1,60 @@
 //
-// JOINT GERMLINE CALLING for DeepVariant
+// JOINT GERMLINE CALLING for DeepVariant (region-sharded)
 //
-// Merge per-sample DeepVariant gVCFs and perform joint genotyping with GLnexus,
-// then convert the cohort BCF to a bgzipped, indexed multi-sample VCF.
+// Group the per-sample DeepVariant gVCFs by genomic shard, run GLnexus on the full cohort for
+// each shard (restricted to the shard's own --bed), then concatenate and sort the per-shard
+// outputs into one bgzipped, indexed multi-sample cohort VCF.
+//
+// Joint genotyping is per-locus, so sharding over disjoint regions with the full cohort in every
+// shard is exact (not approximate). gVCFs are sorted by sample within each shard so the sample
+// column order is identical across shards (required by bcftools concat). With --no_intervals the
+// whole cohort is a single shard (no --bed), i.e. the single-shot behaviour.
 //
 // For all modules here:
 // A when clause condition is defined in the conf/modules.config to determine if the module should be run
 
-include { GLNEXUS                                } from '../../../modules/nf-core/glnexus/main'
-include { BCFTOOLS_VIEW as GLNEXUS_BCFTOOLS_VIEW } from '../../../modules/nf-core/bcftools/view/main'
+include { GLNEXUS                                    } from '../../../modules/nf-core/glnexus/main'
+include { BCFTOOLS_VIEW   as GLNEXUS_BCFTOOLS_VIEW   } from '../../../modules/nf-core/bcftools/view/main'
+include { BCFTOOLS_CONCAT as GLNEXUS_BCFTOOLS_CONCAT } from '../../../modules/nf-core/bcftools/concat/main'
+include { BCFTOOLS_SORT   as GLNEXUS_BCFTOOLS_SORT   } from '../../../modules/nf-core/bcftools/sort/main'
 
 workflow BAM_JOINT_GERMLINE_DEEPVARIANT {
     take:
-    gvcf                   // channel: [mandatory] [ meta, gvcf ] one entry per sample
-    intervals_bed_combined // channel: [mandatory] [ intervals.bed ] or [] if no_intervals
+    gvcf_intervals // channel: [mandatory] [ meta, gvcf, interval_bed ] one entry per sample per shard
 
     main:
     versions = Channel.empty()
 
-    // Gather all per-sample gVCFs into a single cohort call for GLnexus
-    // Sort by sample id so the GLnexus input order is deterministic (reproducible output)
-    // The trailing [] is the optional GLnexus custom_config (the model is selected via ext.args)
-    joint_gvcfs = gvcf
-        .map { meta, vcf -> [ meta.sample, vcf ] }
-        .toSortedList { a, b -> a[0] <=> b[0] }
-        .map { samples ->
+    // Group the whole cohort per shard (by interval_name). Sort gVCFs by sample so every shard
+    // emits its sample columns in the same order. The trailing bed is identical within a shard.
+    shards = gvcf_intervals
+        .map { meta, gvcf, bed -> [ meta.interval_name, meta.sample, gvcf, bed ] }
+        .groupTuple()
+        .map { interval_name, samples, gvcfs, beds ->
             if (samples.size() < 2) {
-                error("Joint genotyping requires at least 2 DeepVariant gVCFs, but got ${samples.size()}")
+                error("Joint genotyping requires at least 2 DeepVariant gVCFs per shard, but shard '${interval_name}' has ${samples.size()}")
             }
-            [ [ id:'joint_variant_calling' ], samples.collect { it[1] }, [] ]
+            // All samples of a shard must carry the same interval bed so each GLnexus task is
+            // restricted to exactly one genomic region.
+            if (beds*.toString().unique().size() != 1) {
+                error("Inconsistent interval bed within shard '${interval_name}': all samples of a shard must share the same bed")
+            }
+            def sorted_gvcfs = [samples, gvcfs].transpose().sort { a, b -> a[0] <=> b[0] }.collect { it[1] }
+            [ [ id:'joint_variant_calling', interval_name:interval_name ], sorted_gvcfs, beds[0] ]
         }
 
-    // Restrict GLnexus to the combined calling intervals (single combined bed -> path, matching path(bed))
-    bed = intervals_bed_combined.map { it -> it ? [ [ id:it[0].baseName ], it[0] ] : [ [ id:'no_intervals' ], [] ] }
+    // Split into the two aligned GLnexus inputs. The trailing [] is the optional GLnexus
+    // custom_config (the DeepVariant model is selected via ext.args).
+    ch_glnexus = shards.multiMap { meta, gvcfs, bed ->
+        gvcfs: [ meta, gvcfs, [] ]
+        bed:   [ [ id:meta.interval_name ], bed ]
+    }
 
-    // Joint genotyping: per-sample gVCFs -> one multi-sample cohort BCF
-    GLNEXUS(joint_gvcfs, bed)
+    // One GLnexus task per shard: full cohort, restricted to the shard's --bed -> one BCF per shard
+    GLNEXUS(ch_glnexus.gvcfs, ch_glnexus.bed)
 
-    // Convert the cohort BCF to a bgzipped, indexed multi-sample VCF
-    // GLnexus output is already position-sorted, so a plain view (+ index) is enough
-    // bcftools view takes [ meta, vcf, index ]; the BCF has no index, so pass []
+    // Convert each shard's BCF to a bgzipped, tabix-indexed VCF before concatenation: the concat
+    // step indexes its inputs and therefore requires bgzipped VCFs. bcftools view takes [ meta, vcf, index ].
     GLNEXUS_BCFTOOLS_VIEW(
         GLNEXUS.out.bcf.map { meta, bcf -> [ meta, bcf, [] ] },
         [],
@@ -47,16 +62,29 @@ workflow BAM_JOINT_GERMLINE_DEEPVARIANT {
         [],
     )
 
+    // Concatenate the shard VCFs into one cohort VCF, then sort and index. Shards may be concatenated
+    // in any order; the final bcftools sort establishes the canonical coordinate order, so the cohort
+    // VCF is deterministic. The subworkflow test exercises non-genomic shard order to guard this.
+    concat_input = GLNEXUS_BCFTOOLS_VIEW.out.vcf
+        .join(GLNEXUS_BCFTOOLS_VIEW.out.tbi, failOnMismatch: true)
+        .map { _meta, vcf, tbi -> [ [ id:'joint_variant_calling' ], vcf, tbi ] }
+        .groupTuple()
+
+    GLNEXUS_BCFTOOLS_CONCAT(concat_input)
+    GLNEXUS_BCFTOOLS_SORT(GLNEXUS_BCFTOOLS_CONCAT.out.vcf)
+
     // Rework meta for variantscalled.csv and downstream annotation tools
-    genotype_vcf = GLNEXUS_BCFTOOLS_VIEW.out.vcf.map { _meta, vcf ->
+    genotype_vcf = GLNEXUS_BCFTOOLS_SORT.out.vcf.map { _meta, vcf ->
         [ [ id:'joint_variant_calling', patient:'all_samples', variantcaller:'deepvariant' ], vcf ]
     }
-    genotype_index = GLNEXUS_BCFTOOLS_VIEW.out.tbi.map { _meta, tbi ->
+    genotype_index = GLNEXUS_BCFTOOLS_SORT.out.tbi.map { _meta, tbi ->
         [ [ id:'joint_variant_calling', patient:'all_samples', variantcaller:'deepvariant' ], tbi ]
     }
 
     // GLnexus emits its version through the global "versions" topic channel
     versions = versions.mix(GLNEXUS_BCFTOOLS_VIEW.out.versions)
+    versions = versions.mix(GLNEXUS_BCFTOOLS_CONCAT.out.versions)
+    versions = versions.mix(GLNEXUS_BCFTOOLS_SORT.out.versions)
 
     emit:
     genotype_index // channel: [ val(meta), tbi ]
