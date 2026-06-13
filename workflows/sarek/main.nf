@@ -425,6 +425,7 @@ workflow SAREK {
             known_sites_snps_tbi,
             known_snps_vqsr,
             params.joint_germline,
+            params.joint_genotype,
             skip_tools.split(',').contains('haplotypecaller_filter'),
             params.sentieon_haplotyper_emit_mode,
             params.sentieon_dnascope_emit_mode,
@@ -554,14 +555,19 @@ workflow SAREK {
             vcf_to_annotate = input_sample
         }
 
-        if (tools.split(',').contains('merge') || tools.split(',').contains('snpeff') || tools.split(',').contains('vep') || tools.split(',').contains('bcfann') || tools.split(',').contains('snpsift')) {
+        // Joint genotyping adds VEP annotation of the cohort VCF. 'merge' already runs SnpEff+VEP,
+        // so it is left unchanged; otherwise 'vep' is added to the annotation tool set.
+        def toolset = tools.split(',') as Set
+        def annotation_tools = (params.joint_genotype && !toolset.contains('vep') && !toolset.contains('merge')) ? "${tools},vep" : tools
+
+        if (annotation_tools.split(',').contains('merge') || annotation_tools.split(',').contains('snpeff') || annotation_tools.split(',').contains('vep') || annotation_tools.split(',').contains('bcfann') || annotation_tools.split(',').contains('snpsift')) {
 
             vep_fasta = params.vep_include_fasta ? fasta : [[id: 'null'], []]
 
             VCF_ANNOTATE_ALL(
                 vcf_to_annotate.map { meta, vcf -> [meta + [file_name: vcf.baseName], vcf] },
                 vep_fasta,
-                tools,
+                annotation_tools,
                 snpeff_db,
                 snpeff_cache,
                 vep_genome,
