@@ -12,10 +12,10 @@ genotyped from all samples' evidence at that site, independently of any region b
 the genome into non-overlapping regions and genotyping the whole cohort within each region yields the
 same calls as a single whole-genome run — provided every shard sees every sample.
 
-This is verified, not assumed: the subworkflow nf-test runs the same small cohort both single-shot and
-sharded (with the shard boundary deliberately placed inside a variant-dense region), and each scenario
-asserts the **same cohort genotype matrix** (`POS:GT:GT` for every site), so the sharded run produces
-exactly the single-shot calls with no boundary records dropped, duplicated, or shifted.
+The subworkflow nf-test verifies this by running the same small cohort both single-shot and sharded
+(with the shard boundary placed inside a variant-dense region). Each scenario asserts the **same
+cohort genotype matrix** (`POS:GT:GT` for every site), so the sharded run produces exactly the
+single-shot calls with no boundary records dropped, duplicated, or shifted.
 
 ## Problem size
 
@@ -54,13 +54,11 @@ gather:       bcftools concat  (all shards)  ->  bcftools sort  ->  one cohort V
   concatenated shards tile the genome exactly once (no boundary overlaps).
 - **Stable sample order.** Within every shard the gVCFs are sorted by `meta.sample`, so all shards
   emit identical sample columns — a hard requirement of `bcftools concat`.
-- **Why `bcftools view` before concat.** The nf-core `bcftools/concat` module auto-indexes its inputs
-  with `tabix`, which fails on a raw BCF, so each shard BCF is first converted to a bgzipped,
-  indexed VCF.
-- **Order-independent gather.** `bcftools concat` accepts the shards in any order (it does not error
-  on non-genomic order, it just produces an unsorted file) and the final `bcftools sort` canonicalizes
-  coordinate order, so the cohort VCF is deterministic regardless of shard concatenation order. This is
-  guarded by a test that feeds the shards in reverse-genomic (non-lexicographic) order.
+- **Per-shard conversion to VCF.** Each shard's BCF is converted to a bgzipped, indexed VCF before
+  concatenation, because the concatenation step indexes its inputs and requires bgzipped VCFs.
+- **Order-independent gather.** Shards may be concatenated in any order; the final `bcftools sort`
+  establishes the canonical coordinate order, so the cohort VCF is deterministic. A test that feeds the
+  shards in reverse-genomic (non-lexicographic) order guards this.
 
 ## Cost and reliability on GCP Batch
 

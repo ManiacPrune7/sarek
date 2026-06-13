@@ -27,24 +27,23 @@ workflow BAM_VARIANT_CALLING_DEEPVARIANT {
 
     DEEPVARIANT_RUNDEEPVARIANT(cram_intervals, fasta, fasta_fai, [ [ id:'null' ], [] ], [ [ id:'null' ], [] ])
 
-    // Raw per-interval gVCFs (before the per-sample merge) paired with their interval bed,
-    // for region-sharded joint genotyping. Meta keeps sample/interval_name/num_intervals.
-    // This is an additional internal output only; gvcf/vcf/tbi below are unchanged.
+    // Raw per-interval gVCFs (before the per-sample merge), paired with their interval bed, for
+    // region-sharded joint genotyping. The meta keeps sample, interval_name and num_intervals.
     gvcf_intervals = DEEPVARIANT_RUNDEEPVARIANT.out.gvcf
         .join(cram_intervals, failOnMismatch: true)
         .map{ meta, gvcf, _cram, _crai, intervals -> [ meta + [ variantcaller:'deepvariant' ], gvcf, intervals ] }
 
-    // Figuring out if there is one or more vcf(s) from the same sample
-    // Drop interval_name (only needed for gvcf_intervals above) so the per-sample merge grouping is unchanged
+    // Determine whether each sample produced one VCF or multiple interval VCFs
+    // interval_name is unique per interval, so drop it here to group all of a sample's intervals together
     vcf_out = DEEPVARIANT_RUNDEEPVARIANT.out.vcf.map{ meta, vcf -> [ meta - meta.subMap('interval_name'), vcf ] }.branch{
-        // Use meta.num_intervals to asses number of intervals
+        // Use meta.num_intervals to assess the number of intervals
         intervals:    it[0].num_intervals > 1
         no_intervals: it[0].num_intervals <= 1
     }
 
-    // Figuring out if there is one or more gvcf(s) from the same sample
+    // Determine whether each sample produced one gVCF or multiple interval gVCFs
     gvcf_out = DEEPVARIANT_RUNDEEPVARIANT.out.gvcf.map{ meta, gvcf -> [ meta - meta.subMap('interval_name'), gvcf ] }.branch{
-        // Use meta.num_intervals to asses number of intervals
+        // Use meta.num_intervals to assess the number of intervals
         intervals:    it[0].num_intervals > 1
         no_intervals: it[0].num_intervals <= 1
     }
@@ -56,9 +55,9 @@ workflow BAM_VARIANT_CALLING_DEEPVARIANT {
     MERGE_DEEPVARIANT_GVCF(gvcf_to_merge, dict)
     MERGE_DEEPVARIANT_VCF(vcf_to_merge, dict)
 
-    // Figuring out if there is one or more tbi(s) from the same sample
+    // Determine whether each sample produced one index or multiple interval indexes
     tbi_out = DEEPVARIANT_RUNDEEPVARIANT.out.vcf_index.map{ meta, tbi -> [ meta - meta.subMap('interval_name'), tbi ] }.branch{
-        // Use meta.num_intervals to asses number of intervals
+        // Use meta.num_intervals to assess the number of intervals
         intervals:    it[0].num_intervals > 1
         no_intervals: it[0].num_intervals <= 1
     }

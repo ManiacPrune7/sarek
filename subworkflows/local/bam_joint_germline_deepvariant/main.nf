@@ -34,8 +34,8 @@ workflow BAM_JOINT_GERMLINE_DEEPVARIANT {
             if (samples.size() < 2) {
                 error("Joint genotyping requires at least 2 DeepVariant gVCFs per shard, but shard '${interval_name}' has ${samples.size()}")
             }
-            // All samples of a shard must carry the same interval bed; otherwise GLnexus would
-            // silently use beds[0] and emit a region-inconsistent result.
+            // All samples of a shard must carry the same interval bed so each GLnexus task is
+            // restricted to exactly one genomic region.
             if (beds*.toString().unique().size() != 1) {
                 error("Inconsistent interval bed within shard '${interval_name}': all samples of a shard must share the same bed")
             }
@@ -53,8 +53,8 @@ workflow BAM_JOINT_GERMLINE_DEEPVARIANT {
     // One GLnexus task per shard: full cohort, restricted to the shard's --bed -> one BCF per shard
     GLNEXUS(ch_glnexus.gvcfs, ch_glnexus.bed)
 
-    // bcftools concat auto-indexes its inputs with tabix, which fails on a raw BCF, so first
-    // convert each shard BCF to a bgzipped, tabix-indexed VCF. bcftools view takes [meta, vcf, index].
+    // Convert each shard's BCF to a bgzipped, tabix-indexed VCF before concatenation: the concat
+    // step indexes its inputs and therefore requires bgzipped VCFs. bcftools view takes [ meta, vcf, index ].
     GLNEXUS_BCFTOOLS_VIEW(
         GLNEXUS.out.bcf.map { meta, bcf -> [ meta, bcf, [] ] },
         [],
@@ -62,11 +62,9 @@ workflow BAM_JOINT_GERMLINE_DEEPVARIANT {
         [],
     )
 
-    // Concatenate all shard VCFs into one cohort VCF, then sort + index. bcftools concat accepts the
-    // shards in any order (it does not error on non-genomic order, it just produces an unsorted file),
-    // and the final bcftools sort canonicalises the coordinate order, so the result is independent of
-    // the order the shards happen to be concatenated in. The non-lexicographic-order subworkflow test
-    // guards this (final positions must come out sorted).
+    // Concatenate the shard VCFs into one cohort VCF, then sort and index. Shards may be concatenated
+    // in any order; the final bcftools sort establishes the canonical coordinate order, so the cohort
+    // VCF is deterministic. The subworkflow test exercises non-genomic shard order to guard this.
     concat_input = GLNEXUS_BCFTOOLS_VIEW.out.vcf
         .join(GLNEXUS_BCFTOOLS_VIEW.out.tbi, failOnMismatch: true)
         .map { _meta, vcf, tbi -> [ [ id:'joint_variant_calling' ], vcf, tbi ] }

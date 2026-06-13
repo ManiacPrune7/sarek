@@ -120,8 +120,8 @@ workflow BAM_VARIANT_CALLING_GERMLINE_ALL {
         tbi_deepvariant = BAM_VARIANT_CALLING_DEEPVARIANT.out.tbi
         versions = versions.mix(BAM_VARIANT_CALLING_DEEPVARIANT.out.versions)
 
-        // Joint genotyping of the whole cohort with GLnexus (region-sharded; the interval bed
-        // travels with each raw gVCF, so no separate intervals input is needed here)
+        // Region-sharded joint genotyping of the whole cohort with GLnexus. Each raw gVCF carries
+        // its interval bed, which the joint subworkflow groups into per-shard GLnexus runs.
         if (joint_genotype) {
             BAM_JOINT_GERMLINE_DEEPVARIANT(
                 BAM_VARIANT_CALLING_DEEPVARIANT.out.gvcf_intervals

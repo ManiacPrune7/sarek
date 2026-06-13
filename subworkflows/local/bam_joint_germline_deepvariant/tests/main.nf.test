@@ -20,10 +20,8 @@ nextflow_workflow {
                 def shard2 = file("\${projectDir}/subworkflows/local/bam_joint_germline_deepvariant/tests/shard2.bed", checkIfExists: true)
 
                 // One raw per-interval gVCF per sample per shard; the interval bed travels with each record.
-                // interval_name is deliberately NON-genomic in lexicographic order ('early_lex' = chr22:2300-40001,
-                // 'late_lex' = chr22:0-2300), so bcftools concat (which sorts inputs by filename) receives the
-                // shards in reverse genomic order. The final 'positions sorted' assertion then proves the gather
-                // is order-independent (the final bcftools sort canonicalises coordinate order).
+                // interval_name values are intentionally ordered differently from genomic coordinates so the
+                // test verifies that the final sort makes the gather independent of shard arrival/order.
                 input[0] = Channel.of(
                     [ [ id:'test',  sample:'test',  patient:'patientA', status:0, interval_name:'late_lex',  num_intervals:2, variantcaller:'deepvariant' ], gvcf1, shard1 ],
                     [ [ id:'test2', sample:'test2', patient:'patientB', status:0, interval_name:'late_lex',  num_intervals:2, variantcaller:'deepvariant' ], gvcf2, shard1 ],
