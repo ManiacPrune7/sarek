@@ -127,8 +127,14 @@ workflow NFCORE_SAREK {
         params.vep_include_fasta,
     )
 
-    // Build intervals if needed
-    PREPARE_INTERVALS(PREPARE_GENOME.out.fasta_fai, params.intervals, params.no_intervals, params.nucleotides_per_second, params.outdir, params.step)
+    // Build intervals if needed.
+    // For joint genotyping, the DeepVariant scatter interval is reused 1:1 as the GLnexus shard, so a
+    // requested shard size drives the interval split. CREATE_INTERVALS_BED groups intervals into
+    // ~600 s chunks (length / nucleotides_per_second), so a target of N bp == nucleotides_per_second N/600.
+    def nucleotides_per_second = (params.joint_genotype && params.joint_genotype_shard_target_bp)
+        ? Math.max(1, params.joint_genotype_shard_target_bp.intdiv(600))
+        : params.nucleotides_per_second
+    PREPARE_INTERVALS(PREPARE_GENOME.out.fasta_fai, params.intervals, params.no_intervals, nucleotides_per_second, params.outdir, params.step)
 
     // Intervals for speed up preprocessing/variant calling by spread/gather
     // [interval.bed] all intervals in one file

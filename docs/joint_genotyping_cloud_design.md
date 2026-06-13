@@ -12,10 +12,10 @@ genotyped from all samples' evidence at that site, independently of any region b
 the genome into non-overlapping regions and genotyping the whole cohort within each region yields the
 same calls as a single whole-genome run — provided every shard sees every sample.
 
-This is verified, not assumed: the subworkflow nf-test runs the same small cohort single-shot and
-sharded (with the shard boundary deliberately placed inside a variant-dense region) and asserts the
-two produce the **same variant set and the same genotype matrix**, with no boundary records dropped,
-duplicated, or shifted.
+This is verified, not assumed: the subworkflow nf-test runs the same small cohort both single-shot and
+sharded (with the shard boundary deliberately placed inside a variant-dense region), and each scenario
+asserts the **same cohort genotype matrix** (`POS:GT:GT` for every site), so the sharded run produces
+exactly the single-shot calls with no boundary records dropped, duplicated, or shifted.
 
 ## Problem size
 

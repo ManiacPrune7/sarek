@@ -36,8 +36,13 @@ nextflow_workflow {
 
         then {
             def vcf = workflow.out.genotype_vcf[0][1]
+            def records = path(vcf).linesGzip.findAll { !it.startsWith('#') }
             def header = path(vcf).linesGzip.find { it.startsWith('#CHROM') }
-            def positions = path(vcf).linesGzip.findAll { !it.startsWith('#') }.collect { it.split('\t')[1] as int }
+            def positions = records.collect { it.split('\t')[1] as int }
+            // POS:GT(sample1):GT(sample2) - the cohort genotype matrix
+            def genotypes = records.collect { def c = it.split('\t'); "${c[1]}:${c[9].split(':')[0]}:${c[10].split(':')[0]}" }
+            // Same matrix produced by single-shot GLnexus on the whole cohort (sample order testN, testT)
+            def expected_genotypes = ['1982:0/1:0/1', '3140:1/1:1/1', '3266:1/1:1/1', '3413:0/1:0/1'] as Set
 
             assertAll(
                 { assert workflow.success },
@@ -49,10 +54,9 @@ nextflow_workflow {
                 // both shards contributed: the boundary at 2300 splits the variant-dense region
                 { assert positions.any { it <= 2300 } },
                 { assert positions.any { it > 2300 } },
-                // equivalence to single-shot GLnexus on the whole cohort: the sharded gather yields
-                // exactly the same variant sites (verified out-of-band that the genotypes also match),
-                // with no boundary records dropped, duplicated, or shifted
-                { assert positions.toSet() == [1982, 3140, 3266, 3413] as Set },
+                // equivalence to single-shot GLnexus on the whole cohort: the sharded gather yields the
+                // exact same genotype matrix, with no boundary records dropped, duplicated, or shifted
+                { assert genotypes.toSet() == expected_genotypes },
                 { assert positions.size() == positions.toSet().size() },
                 // final VCF is coordinate-sorted (the gather ends with bcftools sort)
                 { assert positions == positions.sort(false) },
@@ -84,16 +88,18 @@ nextflow_workflow {
 
         then {
             def vcf = workflow.out.genotype_vcf[0][1]
+            def records = path(vcf).linesGzip.findAll { !it.startsWith('#') }
             def header = path(vcf).linesGzip.find { it.startsWith('#CHROM') }
-            def positions = path(vcf).linesGzip.findAll { !it.startsWith('#') }.collect { it.split('\t')[1] as int }
+            def positions = records.collect { it.split('\t')[1] as int }
+            def genotypes = records.collect { def c = it.split('\t'); "${c[1]}:${c[9].split(':')[0]}:${c[10].split(':')[0]}" }
 
             assertAll(
                 { assert workflow.success },
                 { assert workflow.out.genotype_vcf.size() == 1 },
                 { assert workflow.out.genotype_index.size() == 1 },
                 { assert header.split('\t').size() == 11 },
-                // same cohort variant set as the sharded run -> sharding changes nothing
-                { assert positions.toSet() == [1982, 3140, 3266, 3413] as Set },
+                // identical genotype matrix to the sharded run above -> sharding changes nothing
+                { assert genotypes.toSet() == ['1982:0/1:0/1', '3140:1/1:1/1', '3266:1/1:1/1', '3413:0/1:0/1'] as Set },
                 { assert positions == positions.sort(false) },
                 { assert workflow.out.genotype_vcf[0][0].patient == 'all_samples' }
             )

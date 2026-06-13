@@ -11,17 +11,16 @@ keywords:
 components:
   - glnexus
   - bcftools/view
+  - bcftools/concat
+  - bcftools/sort
 input:
-  - gvcf:
+  - gvcf_intervals:
       type: channel
       description: |
-        Per-sample DeepVariant gVCFs, one entry per sample
-        Structure: [ val(meta), path(gvcf) ]
-  - intervals_bed_combined:
-      type: channel
-      description: |
-        Single combined intervals BED restricting the joint call, or [] if no intervals
-        Structure: [ path(bed) ]
+        Raw per-interval DeepVariant gVCFs paired with their interval bed, one entry per sample
+        per shard. The meta carries `sample`, `interval_name` and `num_intervals`; records are
+        grouped per shard (interval_name) and the full cohort is jointly genotyped within each shard.
+        Structure: [ val(meta), path(gvcf), path(interval_bed) ]   (interval_bed is [] for no_intervals)
 output:
   - genotype_vcf:
       type: channel
